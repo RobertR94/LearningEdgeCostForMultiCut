@@ -1,0 +1,9 @@
+{
+  "seed": 0,
+  "train_time_s": 37.949009412986925,
+  "median_epoch_time_s": 1.8432565329931094,
+  "best_epoch": 17,
+  "select_by": "val_ari",
+  "best_val_ari": 0.9828275077679749,
+  "best_val_loss": 0.02304310120642185
+}

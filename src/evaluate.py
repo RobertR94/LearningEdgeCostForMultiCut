@@ -2,6 +2,12 @@
 
 Usage (from repo root): python src/evaluate.py --run-dir runs/bce [--checkpoint best.pt]
 
+For a CRF run, every instance is solved twice, see column "costs":
+  crf    the log-odds after mean-field inference (the method as proposed)
+  unary  the scores of the jointly trained network without CRF inference, which shows
+         whether training with the CRF improved the network itself
+A run without CRF only has "unary".
+
 Writes per seed:  <run-dir>/seed_<s>/test_per_instance.csv
 Writes combined:  <run-dir>/test_per_instance.csv and <run-dir>/test_summary.csv
 """
@@ -15,11 +21,11 @@ import torch
 
 from data import collate, fixed_instances, load_splits
 from model import EdgeScorer
-from solve import partition_metrics, solve
+from solve import invalid_cycle_ratio, partition_metrics, solve
 from utils import get_device, synchronize
 
 METRICS = ["ari", "rand_index", "vi", "num_clusters_pred", "num_classes_true",
-           "edge_acc_partition", "edge_acc_scores", "energy", "net_time_s", "solve_time_s"]
+           "edge_acc_partition", "edge_acc_scores", "invalid_cycles", "energy", "net_time_s", "solve_time_s"]
 
 
 def evaluate_checkpoint(ckpt_path, pool_cache):
@@ -38,8 +44,10 @@ def evaluate_checkpoint(ckpt_path, pool_cache):
     # Warm-up pass so the first timed instance does not include GPU initialization.
     warm = fixed_instances(pool, 1, [20, 20], cfg["data"]["num_classes"], 0)
     images, edges, _, _ = collate(warm, pool)
+    sources = ["unary"] if model.crf is None else ["crf", "unary"]
     with torch.no_grad():
-        model(images.to(device), edges.to(device))
+        for source in sources:
+            model(images.to(device), edges.to(device), use_crf=source == "crf")
     synchronize(device)
 
     rows = []
@@ -50,27 +58,31 @@ def evaluate_checkpoint(ckpt_path, pool_cache):
         )
         for idx, inst in enumerate(instances):
             images, edges, targets, _ = collate([inst], pool)
-            synchronize(device)
-            t0 = time.perf_counter()
-            with torch.no_grad():
-                scores = model(images.to(device), edges.to(device))
-            synchronize(device)
-            net_time = time.perf_counter() - t0
+            edges_np, targets_np = edges.numpy(), targets.numpy()
+            for source in sources:
+                synchronize(device)
+                t0 = time.perf_counter()
+                with torch.no_grad():
+                    scores = model(images.to(device), edges.to(device), use_crf=source == "crf")
+                synchronize(device)
+                net_time = time.perf_counter() - t0
 
-            costs, edges_np, targets_np = scores.cpu().numpy(), edges.numpy(), targets.numpy()
-            for solver in cfg["eval"]["solvers"]:
-                pred, energy, solve_time = solve(edges_np, costs, size, solver)
-                rows.append({
-                    "seed": ckpt["seed"], "num_nodes": size, "instance": idx, "solver": solver,
-                    **partition_metrics(inst.labels.numpy(), pred, edges_np, targets_np, costs),
-                    "energy": energy, "net_time_s": net_time, "solve_time_s": solve_time,
-                })
+                costs = scores.cpu().numpy()
+                invalid = invalid_cycle_ratio(edges_np, costs, size)
+                for solver in cfg["eval"]["solvers"]:
+                    pred, energy, solve_time = solve(edges_np, costs, size, solver)
+                    rows.append({
+                        "seed": ckpt["seed"], "num_nodes": size, "instance": idx, "costs": source, "solver": solver,
+                        **partition_metrics(inst.labels.numpy(), pred, edges_np, targets_np, costs),
+                        "invalid_cycles": invalid, "energy": energy, "net_time_s": net_time,
+                        "solve_time_s": solve_time,
+                    })
     return pd.DataFrame(rows)
 
 
 def summarize(df):
     """Mean over all instances and seeds, plus spread over instances and over seeds."""
-    keys = ["num_nodes", "solver"]
+    keys = ["costs", "num_nodes", "solver"]
     per_seed = df.groupby(keys + ["seed"])[METRICS].mean()
     out = df.groupby(keys)[METRICS].mean()
     out["ari_std_instances"] = df.groupby(keys)["ari"].std()
@@ -106,7 +118,7 @@ def main():
     train_times = [json.load(open(d / "train_summary.json"))["train_time_s"]
                    for d in seed_dirs if (d / "train_summary.json").exists()]
     cols = ["ari", "ari_std_seeds", "ari_std_instances", "vi", "num_clusters_pred", "num_classes_true",
-            "net_time_s", "solve_time_s"]
+            "invalid_cycles", "net_time_s", "solve_time_s"]
     with pd.option_context("display.width", 200, "display.max_columns", 20, "display.precision", 4):
         print(summary[cols])
     if train_times:

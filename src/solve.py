@@ -58,6 +58,23 @@ def partition_metrics(gt, pred, edges, targets, costs):
     }
 
 
+def invalid_cycle_ratio(edges, costs, num_nodes):
+    """Share of triangles with exactly one cut edge if each edge is decided by the sign of its cost.
+
+    These violate the cycle inequalities (paper Table 2). 0 means the signs already form a multicut.
+    """
+    cut = np.zeros((num_nodes, num_nodes))
+    cut[edges[0], edges[1]] = costs <= 0
+    cut += cut.T
+    join = np.zeros((num_nodes, num_nodes))
+    join[edges[0], edges[1]] = costs > 0
+    join += join.T
+    num_invalid = (cut * (join @ join)).sum() / 2  # each cut edge with both other edges joined
+    adj = cut + join
+    num_triangles = (adj * (adj @ adj)).sum() / 6
+    return num_invalid / max(num_triangles, 1)
+
+
 def match_clusters(gt, pred):
     """Map each predicted cluster to a true class (Hungarian matching on overlap).
 

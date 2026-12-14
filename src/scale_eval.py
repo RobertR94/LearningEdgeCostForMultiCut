@@ -6,7 +6,7 @@ Usage (from repo root):
 For each size, the edge costs are computed once, then each solver runs in its own process
 with a time limit, and its peak memory is measured. A size is skipped when its memory,
 extrapolated from the previous size (edges grow ~n^2), would exceed --max-mem-gb.
-Results are appended to <run>/scale/scale_results.csv after every solve.
+Results are written to <run>/scale/scale_results.csv (or --out-dir) after every solve.
 """
 import argparse
 import multiprocessing as mp
@@ -40,6 +40,8 @@ def compute_costs(model, images, device, image_batch=1000, edge_chunk=1_000_000)
         u = iu[0, s : s + edge_chunk].to(device)
         v = iu[1, s : s + edge_chunk].to(device)
         costs[s : s + edge_chunk] = model.edge_head(model.pair_features(h[u], h[v])).squeeze(1).float().cpu()
+    if model.crf is not None:
+        costs = model.crf(costs.to(device), iu.to(device)).cpu()
     synchronize(device)
     return iu[0].numpy().astype(np.uint32), iu[1].numpy().astype(np.uint32), costs.numpy()
 
@@ -93,7 +95,8 @@ def main():
     parser.add_argument("--repeats-small", type=int, default=3, help="instances per size for n <= 2000")
     parser.add_argument("--timeout", type=float, default=1800, help="seconds per solve")
     parser.add_argument("--max-mem-gb", type=float, default=12.0)
-    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--seed", type=int, default=0, help="seed for sampling the test images")
+    parser.add_argument("--out-dir", type=Path, help="default: <run>/scale (existing results are replaced)")
     args = parser.parse_args()
 
     ckpt = torch.load(args.checkpoint, map_location="cpu")
@@ -104,7 +107,7 @@ def main():
     model.eval()
     pool = load_splits(cfg)["test"]
 
-    out_dir = Path(args.checkpoint).parent.parent / "scale"
+    out_dir = args.out_dir or Path(args.checkpoint).parent.parent / "scale"
     tmp_dir = out_dir / "tmp"
     tmp_dir.mkdir(parents=True, exist_ok=True)
     csv_path = out_dir / "scale_results.csv"

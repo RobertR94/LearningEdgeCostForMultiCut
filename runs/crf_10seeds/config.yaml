@@ -1,0 +1,97 @@
+seeds:
+- 0
+- 1
+- 2
+- 3
+- 4
+- 5
+- 6
+- 7
+- 8
+- 9
+device: auto
+paths:
+  data_dir: ./data
+  out_dir: runs/crf_10seeds
+data:
+  val_size: 5000
+  split_seed: 0
+  num_classes:
+  - 3
+  - 10
+  train:
+    num_nodes:
+    - 20
+    - 100
+    graphs_per_epoch: 2000
+  val:
+    num_nodes:
+    - 20
+    - 100
+    num_graphs: 200
+    seed: 1
+  test:
+    num_nodes:
+    - 20
+    - 60
+    - 100
+    - 150
+    graphs_per_size: 100
+    seed: 2
+model:
+  encoder:
+  - type: conv
+    out_channels: 32
+    kernel_size: 3
+    padding: 1
+  - type: batchnorm
+  - type: relu
+  - type: maxpool
+    kernel_size: 2
+  - type: conv
+    out_channels: 64
+    kernel_size: 3
+    padding: 1
+  - type: batchnorm
+  - type: relu
+  - type: maxpool
+    kernel_size: 2
+  - type: flatten
+  - type: linear
+    out_features: 128
+  - type: relu
+  - type: linear
+    out_features: 64
+  edge_features:
+  - absdiff
+  - product
+  edge_head:
+  - type: linear
+    out_features: 64
+  - type: relu
+  - type: dropout
+    p: 0.1
+  - type: linear
+    out_features: 1
+  crf:
+    iterations: 3
+    init_gamma_max: 0.01
+    normalize: false
+loss:
+  name: bce
+  reduction: mean
+  pos_weight: null
+train:
+  epochs: 20
+  crf_warmup_epochs: 5
+  crf_lr: 0.001
+  batch_size: 16
+  lr: 0.001
+  weight_decay: 0.0001
+  scheduler: cosine
+  select_by: val_ari
+  val_solver: gaec
+eval:
+  solvers:
+  - gaec
+  - gaec_klj

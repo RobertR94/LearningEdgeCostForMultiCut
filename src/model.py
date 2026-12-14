@@ -2,6 +2,8 @@
 import torch
 from torch import nn
 
+from crf import MeanFieldCRF
+
 
 def build_layers(specs, input_shape):
     """Build nn.Sequential from config specs, inferring each layer's input size.
@@ -40,6 +42,8 @@ class EdgeScorer(nn.Module):
     """Encodes each image, then scores each edge from symmetric pair features.
 
     The score s_e is the logit of the join probability, used directly as multicut cost.
+    With a "crf" section in the model config, the scores are the unary potentials of a CRF
+    and forward() returns the log-odds after mean-field inference instead (see crf.py).
     """
 
     def __init__(self, model_cfg):
@@ -52,6 +56,8 @@ class EdgeScorer(nn.Module):
         self.edge_head, out_shape = build_layers(model_cfg["edge_head"], (head_in,))
         if out_shape != (1,):
             raise ValueError(f"Edge head must output 1 value, got shape {out_shape}")
+        # Created last and without random init, so the network starts from the same weights with or without CRF.
+        self.crf = MeanFieldCRF(**model_cfg["crf"]) if model_cfg.get("crf") else None
 
     def pair_features(self, hu, hv):
         feats = []
@@ -64,6 +70,14 @@ class EdgeScorer(nn.Module):
                 raise ValueError(f"Unknown edge feature: {name}")
         return torch.cat(feats, dim=1)
 
-    def forward(self, images, edges):
+    def unary(self, images, edges):
+        """Edge scores of the network alone, without CRF."""
         h = self.encoder(images)
         return self.edge_head(self.pair_features(h[edges[0]], h[edges[1]])).squeeze(1)
+
+    def forward(self, images, edges, edge_graph=None, use_crf=True):
+        """Edge costs. edge_graph (E,) gives the graph id of each edge, None means a single graph."""
+        scores = self.unary(images, edges)
+        if self.crf is None or not use_crf:
+            return scores
+        return self.crf(scores, edges, edge_graph)
