@@ -218,3 +218,19 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# macOS
+.DS_Store
+
+# Project outputs
+# Datasets (MNIST etc.) are downloaded automatically -> never commit
+data/
+
+# Runs: ignore everything (checkpoints, logs, per-instance results, plots)...
+runs/**
+# ...but keep the directory structure so exceptions below can match
+!runs/**/
+# ...and keep small, reproducibility-relevant files
+!runs/**/config.yaml
+!runs/**/*summary.csv
+!runs/**/*summary.json

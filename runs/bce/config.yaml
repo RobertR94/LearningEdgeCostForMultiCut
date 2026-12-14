@@ -1,0 +1,69 @@
+# Baseline: learn edgewise join probabilities with BCE (Song et al., ICCV 2019).
+# Costs for the multicut are the predicted log-odds c_e = s_e.
+
+seeds: [0, 1, 2]        # one training run per seed, results reported as mean ± std over seeds
+device: auto            # auto | cpu | mps | cuda
+
+paths:
+  data_dir: ./data      # MNIST download location
+  out_dir: ./runs/bce   # checkpoints, logs, results
+
+data:
+  val_size: 5000        # images held out from the MNIST train set for validation
+  split_seed: 0         # fixed so every method uses the same train/val split
+  # Each instance is a complete graph over randomly sampled MNIST images.
+  # Ground truth partition = digit class. Ranges are inclusive [min, max].
+  num_classes: [3, 10]
+  train:
+    num_nodes: [20, 100]
+    graphs_per_epoch: 2000   # freshly sampled every epoch
+  val:
+    num_nodes: [20, 100]
+    num_graphs: 200
+    seed: 1                  # fixed instances
+  test:
+    num_nodes: [20, 60, 100, 150]  # evaluated separately per size; 150 is beyond the training range
+    graphs_per_size: 100
+    seed: 2                  # fixed instances, shared across all methods
+
+model:
+  # Node encoder: applied to each 1x28x28 image. Input sizes are inferred.
+  # Supported types: conv, linear, relu, maxpool, batchnorm, dropout, flatten
+  encoder:
+    - {type: conv, out_channels: 32, kernel_size: 3, padding: 1}
+    - {type: batchnorm}
+    - {type: relu}
+    - {type: maxpool, kernel_size: 2}          # 32 x 14 x 14
+    - {type: conv, out_channels: 64, kernel_size: 3, padding: 1}
+    - {type: batchnorm}
+    - {type: relu}
+    - {type: maxpool, kernel_size: 2}          # 64 x 7 x 7
+    - {type: flatten}
+    - {type: linear, out_features: 128}
+    - {type: relu}
+    - {type: linear, out_features: 64}         # node embedding h_i
+  # Symmetric pair features fed to the edge head: absdiff = |h_i - h_j|, product = h_i * h_j
+  edge_features: [absdiff, product]
+  # Edge head: maps pair features to one score s_e (last layer must output 1).
+  edge_head:
+    - {type: linear, out_features: 64}
+    - {type: relu}
+    - {type: dropout, p: 0.1}
+    - {type: linear, out_features: 1}
+
+loss:
+  name: bce
+  reduction: mean       # per graph: "sum" (formula in the task PDF) or "mean" (each graph weighted equally)
+  pos_weight: null      # optional weight for join edges (t_e = 1), e.g. 3.0; null = plain BCE
+
+train:
+  epochs: 20
+  batch_size: 16        # graphs per batch
+  lr: 1.0e-3
+  weight_decay: 1.0e-4  # AdamW (decoupled weight decay)
+  scheduler: cosine     # cosine (decay lr to 0 over all epochs) | none
+  select_by: val_ari    # best checkpoint by partition quality: val_ari (GAEC on val graphs) | val_loss
+  val_solver: gaec
+
+eval:
+  solvers: [gaec, gaec_klj]   # GAEC, and KLj warm-started with GAEC (nifty)

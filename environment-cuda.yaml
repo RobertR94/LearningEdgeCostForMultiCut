@@ -1,0 +1,17 @@
+name: multicut
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - nifty
+  - numpy
+  - scipy # linear_sum_assignment
+  - scikit-learn # Rand index etc.
+  - matplotlib
+  - pandas
+  - pyyaml
+  # torch from conda-forge (not pip): the pip wheel bundles its own libomp,
+  # which clashes with nifty's and crashes on import on macOS.
+  - pytorch-gpu >=2.7   # RTX 50xx (Blackwell, sm_120) needs CUDA >=12.8 builds
+  - cuda-version >=12.8
+  - torchvision

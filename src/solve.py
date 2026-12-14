@@ -1,0 +1,75 @@
+"""Multicut solving with nifty and partition quality metrics (shared by training and evaluation)."""
+import time
+
+import nifty
+import nifty.graph.opt.multicut as nmc
+import numpy as np
+from scipy.optimize import linear_sum_assignment
+from sklearn.metrics import adjusted_rand_score, rand_score
+
+
+def solve(edges, costs, num_nodes, solver):
+    """Multicut with nifty. Positive cost favours a join, negative a cut (as in the task PDF).
+
+    edges: (2, E) int array, costs: (E,) array. Returns node labels, energy, solve time.
+    """
+    graph = nifty.graph.undirectedGraph(num_nodes)
+    graph.insertEdges(edges.T.astype("uint64"))
+    objective = nmc.multicutObjective(graph, costs.astype("float64"))
+    if solver == "gaec":
+        factory = objective.greedyAdditiveFactory()
+    elif solver == "gaec_klj":
+        factory = objective.kernighanLinFactory(warmStartGreedy=True)
+    else:
+        raise ValueError(f"Unknown solver: {solver}")
+    t0 = time.perf_counter()
+    node_labels = factory.create(objective).optimize()
+    solve_time = time.perf_counter() - t0
+    return node_labels, objective.evalNodeLabels(node_labels), solve_time
+
+
+def variation_of_information(a, b):
+    """VI = H(A|B) + H(B|A) in bits. 0 means identical partitions."""
+    _, a = np.unique(a, return_inverse=True)
+    _, b = np.unique(b, return_inverse=True)
+    joint = np.zeros((a.max() + 1, b.max() + 1))
+    np.add.at(joint, (a, b), 1)
+    joint /= joint.sum()
+    pa, pb = joint.sum(1), joint.sum(0)
+    nz = joint > 0
+    h_ab = -(joint[nz] * np.log2(joint[nz])).sum()
+    h_a = -(pa[pa > 0] * np.log2(pa[pa > 0])).sum()
+    h_b = -(pb[pb > 0] * np.log2(pb[pb > 0])).sum()
+    return 2 * h_ab - h_a - h_b
+
+
+def partition_metrics(gt, pred, edges, targets, costs):
+    """Compare predicted node labels with ground truth. targets: t_e = 1 for join edges."""
+    targets = targets.astype(bool)
+    pred_join = pred[edges[0]] == pred[edges[1]]
+    return {
+        "num_classes_true": len(np.unique(gt)),
+        "num_clusters_pred": len(np.unique(pred)),
+        "rand_index": rand_score(gt, pred),
+        "ari": adjusted_rand_score(gt, pred),
+        "vi": variation_of_information(gt, pred),
+        "edge_acc_partition": (pred_join == targets).mean(),
+        "edge_acc_scores": ((costs > 0) == targets).mean(),
+    }
+
+
+def match_clusters(gt, pred):
+    """Map each predicted cluster to a true class (Hungarian matching on overlap).
+
+    Unmatched predicted clusters (extra clusters from over-segmentation) map to None.
+    """
+    clusters, pred_idx = np.unique(pred, return_inverse=True)
+    classes, gt_idx = np.unique(gt, return_inverse=True)
+    overlap = np.zeros((len(clusters), len(classes)), dtype=np.int64)
+    np.add.at(overlap, (pred_idx, gt_idx), 1)
+    rows, cols = linear_sum_assignment(-overlap)
+    mapping = {p: None for p in clusters}
+    for r, c in zip(rows, cols):
+        if overlap[r, c] > 0:
+            mapping[clusters[r]] = classes[c]
+    return mapping
