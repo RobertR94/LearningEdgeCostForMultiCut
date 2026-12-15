@@ -1,11 +1,15 @@
 """Multicut solving with nifty and partition quality metrics (shared by training and evaluation)."""
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import nifty
 import nifty.graph.opt.multicut as nmc
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 from sklearn.metrics import adjusted_rand_score, rand_score
+
+# nifty releases the GIL while solving, more threads than this did not help in a benchmark.
+_POOL = ThreadPoolExecutor(max_workers=4)
 
 
 def solve(edges, costs, num_nodes, solver):
@@ -26,6 +30,26 @@ def solve(edges, costs, num_nodes, solver):
     node_labels = factory.create(objective).optimize()
     solve_time = time.perf_counter() - t0
     return node_labels, objective.evalNodeLabels(node_labels), solve_time
+
+
+def solve_batch(costs, edges, edge_graph, solver):
+    """Solve all graphs of a batch, for one or several cost vectors. Used inside training losses.
+
+    costs: (K, E), edges: (2, E), edge_graph: (E,) graph id per edge, all numpy arrays.
+    Edges must be ordered by graph and node ids of one graph contiguous, as produced by data.collate.
+    Returns a (K, E) float32 array with 1 for joined and 0 for cut edges.
+    """
+    ends = np.cumsum(np.bincount(edge_graph))
+    joined = np.empty(costs.shape, dtype=np.float32)
+
+    def run(job):
+        k, start, end = job
+        local = edges[:, start:end] - edges[:, start:end].min()
+        labels, _, _ = solve(local, costs[k, start:end], int(local.max()) + 1, solver)
+        joined[k, start:end] = labels[local[0]] == labels[local[1]]
+
+    list(_POOL.map(run, [(k, s, e) for k in range(len(costs)) for s, e in zip([0, *ends[:-1]], ends)]))
+    return joined
 
 
 def variation_of_information(a, b):

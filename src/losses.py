@@ -5,6 +5,7 @@ Every loss is called with (scores, targets, edges, edge_graph, num_graphs) plus 
 import torch
 import torch.nn.functional as F
 
+from blackbox import BlackboxMulticut
 from perturbed import solve_perturbed
 
 
@@ -12,13 +13,21 @@ def reduce_per_graph(per_edge, edge_graph, num_graphs, reduction):
     """Per graph, edge losses are summed ("sum", as in the task PDF) or averaged ("mean",
     so large graphs do not dominate). The result is averaged over the graphs in the batch.
     """
-    per_graph = torch.zeros(num_graphs, device=per_edge.device).index_add_(0, edge_graph, per_edge)
+    per_graph = torch.zeros(num_graphs, device=per_edge.device, dtype=per_edge.dtype).index_add_(0, edge_graph, per_edge)
     if reduction == "mean":
         counts = torch.bincount(edge_graph, minlength=num_graphs).clamp(min=1)
         per_graph = per_graph / counts
     elif reduction != "sum":
         raise ValueError(f"Unknown reduction: {reduction}")
     return per_graph.mean()
+
+
+def edge_weights(edge_graph, num_graphs, reduction):
+    """Weight (E,) of each edge in reduce_per_graph."""
+    if reduction == "mean":
+        counts = torch.bincount(edge_graph, minlength=num_graphs)
+        return 1 / (num_graphs * counts[edge_graph])
+    return torch.full(edge_graph.shape, 1 / num_graphs, device=edge_graph.device)
 
 
 def bce_loss(scores, targets, edges, edge_graph, num_graphs, reduction="mean", pos_weight=None):
@@ -47,7 +56,21 @@ def fenchel_young_loss(scores, targets, edges, edge_graph, num_graphs, reduction
     return reduce_per_graph(per_edge, edge_graph, num_graphs, reduction)
 
 
-LOSSES = {"bce": bce_loss, "fenchel_young": fenchel_young_loss}
+def blackbox_loss(scores, targets, edges, edge_graph, num_graphs, reduction="mean", lam=20.0, solver="gaec"):
+    """Hamming distance between the solved multicut and the true partition, differentiated through
+    the solver by blackbox interpolation (Vlastelica et al. 2020, Algorithm 1, see blackbox.py).
+
+    lam refers to the summed Hamming distance of one graph, whose derivative is +-1 per edge. It is thus the
+    amount by which the costs are shifted, independent of the graph size and the reduction.
+    """
+    # Scaling a loss by a and lam by 1/a solves the same shifted problem, and scales the gradient by a.
+    scale = edge_weights(edge_graph, num_graphs, reduction)
+    joined = BlackboxMulticut.apply(scores, edges, edge_graph, lam / scale, solver)
+    hamming = joined * (1 - targets) + (1 - joined) * targets
+    return reduce_per_graph(hamming, edge_graph, num_graphs, reduction)
+
+
+LOSSES = {"bce": bce_loss, "fenchel_young": fenchel_young_loss, "blackbox": blackbox_loss}
 
 
 def get_loss(loss_cfg):

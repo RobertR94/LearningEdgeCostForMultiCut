@@ -1,0 +1,213 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{enumitem}
+\usepackage{multirow}
+\usepackage{hyperref}
+\setlist{nosep, leftmargin=*}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+
+\title{Learning Multicut Edge Costs: Comparison of Four Learning Objectives}
+\author{Robert Rathmann}
+\date{15 December 2026}
+
+\begin{document}
+\maketitle
+
+\section{Setup}
+\begin{itemize}
+  \item Task: cluster MNIST images by digit, number of clusters unknown
+  \item Graphs: complete graphs, nodes = images, ground truth = digit class
+  \item Training: 20--100 nodes, 3--10 classes, 2000 new graphs per epoch, 20 epochs
+  \item Test: 400 fixed graphs (100 each with 20, 60, 100, 150 nodes), plus the full test set as one graph (10{,}000 nodes)
+  \item Same for all methods: network (CNN encoder + edge head, 437k parameters), data splits, epochs, optimizer, checkpoint selection (validation ARI with GAEC)
+  \item Evaluation solvers (nifty): GAEC and GAEC + KLj
+  \item 10 seeds per method, differences paired by seed, 95\% confidence intervals over seeds
+  \item Hyperparameters of CRF, perturbed and blackbox: 6 variants each, chosen by validation ARI on separate seeds; BCE not tuned
+  \item Hardware: RTX 5060 Ti, 16 CPU cores
+\end{itemize}
+
+\section{Methods}
+\begin{center}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lllll@{}}
+\toprule
+ & BCE & CRF & Perturbed & Blackbox \\
+\midrule
+Paper & Song et al.\ 2019 & Song et al.\ 2019 & Berthet et al.\ 2020 & Vlastelica et al.\ 2020 \\
+Loss & BCE per edge & BCE on marginals & Fenchel-Young & Hamming distance \\
+Constraints in training & none & soft (triangles) & hard (solver) & hard (solver) \\
+Solves per graph and step & 0 & 0 & 10 & 2 \\
+Costs at test time & edge scores & mean-field log-odds & edge scores & edge scores \\
+Main setting & -- & 3 mean-field steps & $\varepsilon = 5$, $M = 10$ & $\lambda = 20$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{itemize}
+  \item CRF: pattern-based potential on every triangle, learned costs for valid and invalid patterns, 5 warm-up epochs without CRF
+  \item Perturbed: solve with noisy costs $s + \varepsilon Z$, gradient = mean solution $-$ true partition
+  \item Blackbox: second solve with costs shifted by $\lambda$ towards the truth, gradient = difference of the two solutions $/\,\lambda$
+  \item Training solver for perturbed and blackbox: GAEC
+  \item Links: perturbed with logistic noise and no cycle constraints = BCE; blackbox with $\lambda \to \infty$ = perturbed without noise
+\end{itemize}
+
+\section{Partition quality}
+
+\subsection{Small graphs (20--150 nodes)}
+\begin{center}
+\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+GAEC + KLj, 400 graphs $\times$ 10 seeds & BCE & CRF & Perturbed & Blackbox \\
+\midrule
+ARI $\uparrow$ & 0.9839 & \textbf{0.9842} & 0.9830 & 0.9506 \\
+Variation of information (bits) $\downarrow$ & 0.0623 & \textbf{0.0598} & 0.0626 & 0.1787 \\
+Error in number of clusters $\downarrow$ & 0.44 & 0.27 & \textbf{0.22} & 0.46 \\
+Edge accuracy before solving $\uparrow$ & 99.47\% & \textbf{99.55\%} & 99.05\% & 96.36\% \\
+Invalid triangles before solving $\downarrow$ & 0.15\% & \textbf{0.04\%} & 0.57\% & 2.45\% \\
+\bottomrule
+\end{tabular}
+
+\vspace{8pt}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Difference to BCE, bold: CI excludes 0 & CRF & Perturbed & Blackbox \\
+\midrule
+ARI & $+0.0003 \pm 0.0016$ & $-0.0009 \pm 0.0017$ & $\mathbf{-0.0333 \pm 0.0094}$ \\
+Variation of information & $-0.0024 \pm 0.0054$ & $+0.0003 \pm 0.0058$ & $\mathbf{+0.116 \pm 0.035}$ \\
+Error in number of clusters & $\mathbf{-0.17 \pm 0.09}$ & $\mathbf{-0.22 \pm 0.07}$ & $+0.02 \pm 0.12$ \\
+Edge accuracy (points) & $\mathbf{+0.09 \pm 0.03}$ & $\mathbf{-0.42 \pm 0.09}$ & $\mathbf{-3.1 \pm 0.4}$ \\
+Invalid triangles (points) & $\mathbf{-0.10 \pm 0.03}$ & $\mathbf{+0.43 \pm 0.06}$ & $\mathbf{+2.3 \pm 0.3}$ \\
+\bottomrule
+\end{tabular}
+
+\vspace{8pt}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ARI by graph size (GAEC + KLj) & BCE & CRF & Perturbed & Blackbox \\
+\midrule
+20 nodes & \textbf{0.9830} & 0.9818 & 0.9777 & 0.9322 \\
+60 nodes & 0.9863 & \textbf{0.9869} & 0.9868 & 0.9561 \\
+100 nodes & 0.9820 & \textbf{0.9823} & 0.9817 & 0.9529 \\
+150 nodes (beyond training range) & 0.9842 & \textbf{0.9859} & 0.9858 & 0.9612 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\textwidth]{figures/small_graphs.png}
+  \caption{Small test graphs (mean and 95\% CI over seeds), GAEC + KLj. CRF (unary): network of the CRF run without mean-field inference.}
+\end{figure}
+
+\subsection{Full test set as one graph (10{,}000 nodes, 50 million edges)}
+\begin{center}
+\small
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+Solver & Metric & BCE & CRF & Perturbed & Blackbox \\
+\midrule
+GAEC & ARI $\uparrow$ & \textbf{0.9800} & \textbf{0.9800} & 0.9734 & 0.8985 \\
+\midrule
+\multirow{4}{*}{GAEC + KLj}
+ & ARI $\uparrow$ & \textbf{0.9823} & 0.9803 & 0.9816 & 0.9514 \\
+ & Variation of information (bits) $\downarrow$ & \textbf{0.167} & 0.176 & 0.170 & 0.408 \\
+ & Clusters found (true: 10) & 21.2 & \textbf{10.7} & 12.7 & 17.4 \\
+ & Images outside their digit's cluster $\downarrow$ & 0.99\% & 0.92\% & \textbf{0.89\%} & 2.33\% \\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{itemize}
+  \item All seeds see the same graph: CIs cover variation between trained models, not between test sets
+  \item Significant vs.\ BCE (GAEC + KLj): CRF ARI $-0.0020 \pm 0.0016$; cluster count CRF $-10.5 \pm 2.3$, perturbed $-8.5 \pm 2.9$; blackbox worse on all quality metrics
+\end{itemize}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\textwidth]{figures/full_graph.png}
+  \caption{Full test set as one graph. Hollow: GAEC, filled: GAEC + KLj.}
+\end{figure}
+
+\section{Training and inference time}
+\begin{center}
+\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & BCE & CRF & Perturbed & Blackbox \\
+\midrule
+Training per seed (20 epochs) & 36.6 s & 40.6 s & 100.4 s & 52.1 s \\
+Training per epoch & 1.8 s & 2.0 s & 5.0 s & 2.6 s \\
+\midrule
+Network (+ CRF), 20 nodes & 0.30 ms & 0.82 ms & 0.30 ms & 0.30 ms \\
+Network (+ CRF), 150 nodes & 0.50 ms & 1.04 ms & 0.51 ms & 0.51 ms \\
+GAEC + KLj, 20 nodes & 0.04 ms & 0.04 ms & 0.04 ms & 0.04 ms \\
+GAEC + KLj, 150 nodes & 1.42 ms & 1.38 ms & 1.42 ms & 1.72 ms \\
+\midrule
+Network (+ CRF), 10{,}000 nodes & 1.2 s & 2.7 s & 1.2 s & 1.3 s \\
+GAEC + KLj, 10{,}000 nodes & 155 s & 147 s & 151 s & 157 s \\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{itemize}
+  \item Training time without validation; small graphs: median over all test graphs and seeds; 10{,}000 nodes: seed 0, no other load
+  \item Solver time: optimization only, without building the graph
+  \item CRF at 10{,}000 nodes: about 7 GB GPU memory for mean-field inference
+  \item At scale the solver dominates; network differences hardly matter
+\end{itemize}
+
+\section{Observations}
+\begin{itemize}
+  \item MNIST is near the ceiling: BCE, CRF and perturbed all reach ARI $\approx 0.98$, no significant ARI difference on small graphs
+  \item Clear gain of structure-aware training: number of clusters (CRF and perturbed much closer to the truth, fewer singletons)
+  \item CRF: gain comes from mean-field inference, not from better features (network alone: ARI 0.9823)
+  \item Perturbed: worst edge accuracy of the three, yet equal partitions; learns what the solver needs; weak on 20-node graphs; needs KLj at 10{,}000 nodes
+  \item Blackbox: clearly worse; costs stay tiny (median $|c_e| \approx 0.02$ vs.\ 16 for BCE) because the gradient is zero once a graph is solved; no margin
+  \item Blackbox with small $\lambda$ ($\leq 0.3$): training collapses (all joined or all cut, zero gradient); $\lambda = 20$ robust
+  \item Noise in the perturbed method acts as margin: main difference to blackbox
+\end{itemize}
+
+\section{Limitations}
+\begin{itemize}
+  \item One dataset near the ceiling: differences between methods hard to resolve
+  \item Theory of perturbed and blackbox assumes an exact solver; GAEC misses the optimum on 2.3\% of random 4-node graphs (GAEC + KLj: 0.7\%)
+  \item Exact solver in training: probably feasible only on small graphs, and costs learned for GAEC match the solver used at test time
+  \item Tuning budget: 6 variants for each new method, none for BCE; settings tuned on clean MNIST
+  \item Full-graph results: one test graph, CIs only over trained models
+  \item No margin variant for blackbox (proposed in follow-up work, not in the paper)
+\end{itemize}
+
+\section{Proposed next steps}
+\begin{itemize}
+  \item Harder data, difficulty as a controlled variable:
+  \begin{itemize}
+    \item MNIST with several noise levels: ARI vs.\ noise per method, same code
+    \item More classes: EMNIST (47 classes)
+    \item Unseen classes at test time: Omniglot (1{,}623 characters)
+  \end{itemize}
+  \item Training solver as a second factor: GAEC vs.\ GAEC + KLj for perturbed and blackbox
+  \begin{itemize}
+    \item Simulation, 100 nodes: no difference at 98\% correct edge signs; at 75\%, KLj better on 99\% of graphs (ARI 0.853 $\to$ 0.928 with 10 classes)
+    \item Cost: KLj 1.5--4$\times$ slower per solve; matters for perturbed (10 solves), hardly for blackbox (2 solves)
+  \end{itemize}
+  \item Retune hyperparameters per dataset with the same budget for all methods (including BCE)
+  \item Optional extension: image segmentation with lifted multicut
+  \begin{itemize}
+    \item Superpixels as nodes, neighbourhood graph + long-range lifted edges, lifted GAEC/KLj in nifty
+    \item Perturbed and blackbox apply unchanged; CRF needs extension (few triangles, connectivity constraints not modelled)
+  \end{itemize}
+\end{itemize}
+
+\section{Questions for discussion}
+\begin{itemize}
+  \item Continue with harder data (noise levels, more classes) as the main direction?
+  \item Include the training-solver comparison (GAEC vs.\ GAEC + KLj)?
+  \item Segmentation with lifted multicut in scope for this project, or later?
+  \item Add the margin variant for blackbox, or keep the paper version only?
+\end{itemize}
+
+\end{document}

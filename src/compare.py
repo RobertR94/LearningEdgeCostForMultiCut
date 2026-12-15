@@ -1,8 +1,10 @@
-"""Compare evaluated runs on the same test instances: BCE baseline, CRF and perturbed multicut.
+"""Compare evaluated runs on the same test instances: BCE baseline, CRF, perturbed multicut, blackbox solver.
 
 Usage (from repo root), after train.py and evaluate.py for every run:
     python src/compare.py                                      # BCE and CRF -> runs/comparison
-    python src/compare.py --perturbed runs/perturbed_10seeds   # all three   -> runs/comparison_perturbed
+    python src/compare.py --perturbed runs/perturbed_10seeds   # three       -> runs/comparison_perturbed
+    python src/compare.py --perturbed runs/perturbed_10seeds --blackbox runs/blackbox_10seeds
+                                                               # all four    -> runs/comparison_all
 
 Differences are paired: all methods are trained with the same seeds and tested on identical graphs.
 For each seed, the difference is averaged over all test graphs, and the 95% confidence interval is
@@ -23,10 +25,12 @@ from utils import load_config
 
 # Same palette as visualize.py. A method keeps its color in all panels.
 SURFACE, INK, INK_2, HAIRLINE = "#fcfcfb", "#0b0b0b", "#52514e", "#e1e0d9"
-COLORS = {"BCE": "#2a78d6", "CRF (unary)": "#1baf7a", "CRF": "#eb6834", "Perturbed": "#6250d6"}
-MARKERS = {"BCE": "o", "CRF (unary)": "^", "CRF": "s", "Perturbed": "D"}
+COLORS = {"BCE": "#2a78d6", "CRF (unary)": "#1baf7a", "CRF": "#eb6834", "Perturbed": "#6250d6",
+          "Blackbox": "#e87ba4"}
+MARKERS = {"BCE": "o", "CRF (unary)": "^", "CRF": "s", "Perturbed": "D", "Blackbox": "v"}
 # (method, reference) pairs for which differences are reported, if both are available.
-PAIRS = [("CRF", "BCE"), ("CRF (unary)", "BCE"), ("Perturbed", "BCE"), ("Perturbed", "CRF")]
+PAIRS = [("CRF", "BCE"), ("CRF (unary)", "BCE"), ("Perturbed", "BCE"), ("Perturbed", "CRF"),
+         ("Blackbox", "BCE"), ("Blackbox", "Perturbed")]
 METRICS = ["ari", "rand_index", "vi", "cluster_count_error", "edge_acc_scores", "edge_acc_partition", "invalid_cycles"]
 
 
@@ -139,11 +143,18 @@ def plot(df, solver, out):
     fig.savefig(out, dpi=150, facecolor=SURFACE)
 
 
+def default_out_dir(args):
+    if args.blackbox:
+        return Path("runs/comparison_all")
+    return Path("runs/comparison_perturbed" if args.perturbed else "runs/comparison")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--baseline", type=Path, default=Path("runs/bce_10seeds"))
     parser.add_argument("--crf", type=Path, default=Path("runs/crf_10seeds"))
     parser.add_argument("--perturbed", type=Path, help="run trained with the perturbed multicut loss")
+    parser.add_argument("--blackbox", type=Path, help="run trained with the blackbox solver gradient")
     parser.add_argument("--out-dir", type=Path, help="default: see usage above")
     parser.add_argument("--plot-solver", default="gaec_klj")
     args = parser.parse_args()
@@ -151,8 +162,10 @@ def main():
     run_dirs = {"BCE": args.baseline, "CRF": args.crf}
     if args.perturbed:
         run_dirs["Perturbed"] = args.perturbed
+    if args.blackbox:
+        run_dirs["Blackbox"] = args.blackbox
     if args.out_dir is None:
-        args.out_dir = Path("runs/comparison_perturbed" if args.perturbed else "runs/comparison")
+        args.out_dir = default_out_dir(args)
     for run_dir in run_dirs.values():
         check_comparable(load_config(args.baseline / "config.yaml"), load_config(run_dir / "config.yaml"))
     df = load_results(run_dirs)
